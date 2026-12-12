@@ -12,7 +12,7 @@
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a>
 </p>
 
-> **Status: planned, not released yet.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
+> **Status: the launcher is written (P1, P2), packaging and the first release are not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
 
 ## What it is
 
@@ -32,6 +32,29 @@ PhoeCord Portable\
 - **Leaves the PC clean.** No autostart, no shortcuts, no registry entries of its own. If PhoeCord has to route Discord through its local proxy, its certificate is trusted only for that session and removed when Discord closes.
 
 Windows (x64) first; Linux later.
+
+## Building
+
+Windows, Rust 1.88 or newer (MSVC toolchain; the TLS library needs `cmake` and a C compiler, as PhoeCord's own build does).
+
+```
+cargo build --release
+copy target\release\phoecord-portable.exe "PhoeCord Portable.exe"
+```
+
+Cargo cannot name a binary with a space, so the release build is renamed when it is packaged (task P4). To try it, put `PhoeCord Portable.exe` in an empty folder and start it: it creates `portable.txt` and `data\`, downloads the latest PhoeCord release into `app\`, and starts `app\phoecord.exe launch --channel phoenix`. Every step is written to `data\launcher.log`.
+
+Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (no network in the tests).
+
+### How a start goes
+
+1. `portable.txt` and `data\` are made if missing; a leftover `app.new\` is removed, and `app.old\` is removed once `app\` works (it was started once).
+2. `releases/latest/download/SHA256SUMS.minisig` is read (5 seconds in all, 20 on the first start; no GitHub API, so no rate limit). Its trusted comment `phoecord <version>` is the latest version.
+3. If `app\` is missing or older than `app\version.txt` says, `SHA256SUMS` is downloaded and checked against the signature with PhoeCord's release key (`update-key-2.pub`, built into the launcher), then `phoecord-v<version>-windows-x86_64.zip` is downloaded and checked against its hash in that list, and unpacked into `app.new\`.
+4. `app\` becomes `app.old\`, `app.new\` becomes `app\`. If any step fails, the old `app\` stays; if the new one does not start, it is rolled back.
+5. `app\phoecord.exe launch --channel phoenix` is started and the launcher exits.
+
+Offline with PhoeCord already in `app\` just starts it. Offline on the first start, or a refused release, shows a message box.
 
 ## License
 
