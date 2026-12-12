@@ -31,7 +31,7 @@ PhoeCord Portable\
 - **No Discord inside the zip.** Phoenix is downloaded from Discord on first start, the same way the installer does it.
 - **Leaves the PC clean.** No autostart, no shortcuts, no registry entries of its own. If PhoeCord has to route Discord through its local proxy, its certificate is trusted only for that session and removed when Discord closes.
 
-Windows (x64) first; Linux later.
+Windows (x64) only.
 
 ## License
 

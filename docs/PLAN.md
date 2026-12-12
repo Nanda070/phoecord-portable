@@ -43,6 +43,6 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | P4 | CI: build the launcher, package `PhoeCord-Portable-<version>-win-x64.zip` (launcher, `portable.txt`, empty `data\`), publish a release | ⏳ |
 | P5 | Live test: unzip to a test folder, sign in, use, close; diff `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `HKCU\Software` before and after; decide cleanup | ⏳ |
 | P6 | Website: the Portable card on phoecord.dev/download points at this repo's latest release (prepared in the PhoeCord repo, live with the first release) | ⏳ |
-| P7 | Linux (folder with `LIBDISCORD_DATA_DIR` / `PHOECORD_DATA`), later | ⏳ |
+| P7 | ~~Linux~~ dropped: PhoeCord Portable is Windows only (owner, 2026-12-13: "portable только на windows") | ❌ not planned |
 
-Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6; P7 after the first Windows release.
+Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6.
