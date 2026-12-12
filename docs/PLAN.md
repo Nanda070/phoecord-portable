@@ -37,8 +37,8 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 
 | # | Task | Status |
 |:---|:---|:---|
-| P1 | Launcher `PhoeCord Portable.exe` (Rust, no console, icon): first start downloads the latest PhoeCord zip and signature from GitHub releases, checks it with PhoeCord's release key (`update-key-2.pub`), unpacks to `app\`, writes `portable.txt`, runs `app\phoecord.exe launch --channel phoenix` | ⏳ |
-| P2 | Self-update: every start checks the latest release; a newer one is downloaded, checked and swapped into `app\`, the previous one kept until the new one starts | ⏳ |
+| P1 | Launcher `PhoeCord Portable.exe` (Rust, no console, icon): first start downloads the latest PhoeCord zip and signature from GitHub releases, checks it with PhoeCord's release key (`update-key-2.pub`), unpacks to `app\`, writes `portable.txt`, runs `app\phoecord.exe launch --channel phoenix` | 🔨 PR open (branch `feat/launcher`) |
+| P2 | Self-update: every start checks the latest release; a newer one is downloaded, checked and swapped into `app\`, the previous one kept until the new one starts | 🔨 PR open (same PR as P1: `app.new\` → `app\` swap, `app.old\` removed on the next start, rollback) |
 | P3 | Phoenix on first start and its updates through PhoeCord's downloader into `phoenix\` (needs M1) | ⏳ |
 | P4 | CI: build the launcher, package `PhoeCord-Portable-<version>-win-x64.zip` (launcher, `portable.txt`, empty `data\`), publish a release | ⏳ |
 | P5 | Live test: unzip to a test folder, sign in, use, close; diff `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `HKCU\Software` before and after; decide cleanup | ⏳ |
