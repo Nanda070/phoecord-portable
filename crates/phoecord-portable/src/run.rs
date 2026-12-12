@@ -1,0 +1,443 @@
+//! One start of the launcher.
+
+use crate::fetch::{Fetch, LOOKUP_LIMIT, ZIP_LIMIT};
+use crate::log::Log;
+use crate::swap::Folders;
+use crate::ui::Kind;
+use crate::{Failure, Result, package, release};
+use semver::Version;
+use std::path::Path;
+
+/// What a start needs from the outside; tests replace all of it.
+pub struct Deps<'a> {
+    pub fetch: &'a dyn Fetch,
+    /// The minisign public key (`minisign.pub` text) releases are checked with.
+    pub key: &'a str,
+    /// Starts `exe` as PhoeCord (`launch --channel phoenix`) with the portable root as its folder.
+    pub spawn: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    /// Shows a message to the user.
+    pub notify: &'a dyn Fn(Kind, &str),
+}
+
+/// The arguments PhoeCord is started with.
+pub const LAUNCH_ARGS: [&str; 3] = ["launch", "--channel", "phoenix"];
+
+/// Checks for a newer release, installs it, starts PhoeCord. Returns the process exit code.
+pub fn run(folders: &Folders, deps: &Deps) -> i32 {
+    let log = match folders.ensure() {
+        Ok(()) => Log::open(&folders.log()),
+        Err(e) => {
+            (deps.notify)(Kind::Error, &format!("Cannot use this folder.\n\n{e}"));
+            return 1;
+        }
+    };
+    log.line(&format!(
+        "start {} in {}",
+        env!("CARGO_PKG_VERSION"),
+        folders.root().display()
+    ));
+    for line in folders.tidy() {
+        log.line(&line);
+    }
+
+    let installed = folders.installed();
+    let have_app = folders.exe().is_file();
+    log.line(&match &installed {
+        Some(v) => format!("installed: {v}"),
+        None if have_app => "installed: an app without a readable version.txt".to_string(),
+        None => "installed: nothing".to_string(),
+    });
+
+    let mut swapped = false;
+    match update(folders, deps, installed.as_ref(), have_app, &log) {
+        Ok(Some(v)) => {
+            log.line(&format!("updated to {v}"));
+            swapped = true;
+        }
+        Ok(None) => log.line("up to date"),
+        Err(e) => {
+            log.line(&format!("update failed: {e}"));
+            if !have_app {
+                (deps.notify)(Kind::Error, &first_start_message(&e));
+                return 1;
+            }
+            // Offline with an installed copy is normal. A refused release is not.
+            if matches!(e, Failure::Refused(_)) {
+                (deps.notify)(
+                    Kind::Warning,
+                    &format!(
+                        "The newest PhoeCord release was not installed:\n\n{e}\n\n\
+                         The installed version is started instead."
+                    ),
+                );
+            }
+        }
+    }
+
+    match (deps.spawn)(&folders.exe(), folders.root()) {
+        Ok(()) => {
+            log.line("started app\\phoecord.exe launch --channel phoenix");
+            0
+        }
+        Err(e) => {
+            log.line(&format!("could not start app\\phoecord.exe: {e}"));
+            if swapped {
+                return fall_back(folders, deps, &log, &e);
+            }
+            (deps.notify)(
+                Kind::Error,
+                &format!("Could not start PhoeCord:\n\n{e}\n\nSee data\\launcher.log."),
+            );
+            1
+        }
+    }
+}
+
+/// The new copy did not start: the old one comes back and is started.
+fn fall_back(folders: &Folders, deps: &Deps, log: &Log, why: &std::io::Error) -> i32 {
+    match folders.roll_back() {
+        Ok(()) => log.line("rolled back to the previous app"),
+        Err(e) => log.line(&format!("rollback failed: {e}")),
+    }
+    if folders.exe().is_file() && (deps.spawn)(&folders.exe(), folders.root()).is_ok() {
+        log.line("started the previous app");
+        (deps.notify)(
+            Kind::Warning,
+            &format!(
+                "The new PhoeCord did not start ({why}). The previous version was started instead."
+            ),
+        );
+        return 0;
+    }
+    (deps.notify)(
+        Kind::Error,
+        &format!("Could not start PhoeCord:\n\n{why}\n\nSee data\\launcher.log."),
+    );
+    1
+}
+
+fn first_start_message(e: &Failure) -> String {
+    match e {
+        Failure::Network(_) => format!(
+            "PhoeCord could not be downloaded. Check the internet connection and start again.\n\n{e}"
+        ),
+        Failure::Refused(_) => {
+            format!("The PhoeCord download was refused and nothing was installed.\n\n{e}")
+        }
+        Failure::Disk(_) => format!(
+            "PhoeCord could not be saved in this folder. Move it to a folder you can write to.\n\n{e}"
+        ),
+    }
+}
+
+/// Installs the latest release when it is newer than `installed` (or nothing is installed).
+/// `Ok(Some(version))` when `app\` was swapped.
+fn update(
+    folders: &Folders,
+    deps: &Deps,
+    installed: Option<&Version>,
+    have_app: bool,
+    log: &Log,
+) -> Result<Option<Version>> {
+    let sig = deps.fetch.get(
+        &format!("{}/{}", release::LATEST, release::SUMS_SIG),
+        LOOKUP_LIMIT,
+    )?;
+    let latest = release::version_of_signature(&sig)?;
+    log.line(&format!("latest release: {latest}"));
+    if have_app && !release::is_newer(installed, &latest) {
+        return Ok(None);
+    }
+
+    let base = format!("{}/{}", release::RELEASES, release::tag(&latest));
+    let sums = deps
+        .fetch
+        .get(&format!("{base}/{}", release::SUMS), LOOKUP_LIMIT)?;
+    release::verify_sums(deps.key, &sums, &sig, &latest)?;
+    let sums_text = String::from_utf8_lossy(&sums);
+    let (name, want) = release::zip_entry(&release::parse_sums(&sums_text), &latest)?;
+    log.line("signature ok");
+
+    log.line(&format!("downloading {name}"));
+    let zip = deps.fetch.get(&format!("{base}/{name}"), ZIP_LIMIT)?;
+    let got = release::sha256_hex(&zip);
+    if got != want {
+        return Err(Failure::Refused(format!(
+            "{name} does not match SHA256SUMS (got {got})"
+        )));
+    }
+    log.line(&format!("downloaded {} bytes, hash ok", zip.len()));
+
+    let new = folders.app_new();
+    if new.exists() {
+        std::fs::remove_dir_all(&new).map_err(|e| crate::disk("remove app.new", e))?;
+    }
+    package::unpack(&zip, &new)?;
+    std::fs::write(new.join("version.txt"), format!("{latest}\n"))
+        .map_err(|e| crate::disk("write version.txt", e))?;
+    if let Err(e) = folders.swap_in() {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(e);
+    }
+    Ok(Some(latest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::testzip::release as release_zip;
+    use crate::release::testkey::TestKey;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+
+    struct FakeFetch {
+        files: HashMap<String, Vec<u8>>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Fetch for FakeFetch {
+        fn get(&self, url: &str, _limit: u64) -> Result<Vec<u8>> {
+            self.asked.borrow_mut().push(url.to_string());
+            self.files
+                .get(url)
+                .cloned()
+                .ok_or_else(|| Failure::Network(format!("{url}: offline")))
+        }
+    }
+
+    /// A published release `version` signed by `key`.
+    fn publish(files: &mut HashMap<String, Vec<u8>>, key: &TestKey, version: &str, exe: &str) {
+        let v = Version::parse(version).unwrap();
+        let zip = release_zip(exe);
+        let name = release::zip_name(&v);
+        let sums = format!("{}  {name}\n", release::sha256_hex(&zip)).into_bytes();
+        let sig = key.sign(&sums, &release::trusted_comment(&v));
+        let base = format!("{}/v{version}", release::RELEASES);
+        files.insert(format!("{base}/{name}"), zip);
+        files.insert(format!("{base}/{}", release::SUMS), sums);
+        files.insert(format!("{base}/{}", release::SUMS_SIG), sig.clone());
+        files.insert(format!("{}/{}", release::LATEST, release::SUMS_SIG), sig);
+    }
+
+    struct Rig {
+        folders: Folders,
+        key: TestKey,
+        files: HashMap<String, Vec<u8>>,
+        spawned: RefCell<Vec<String>>,
+        said: RefCell<Vec<(Kind, String)>>,
+        fail_spawn_of: RefCell<Option<String>>,
+    }
+
+    impl Rig {
+        fn new(name: &str) -> Rig {
+            let d: PathBuf =
+                std::env::temp_dir().join(format!("pp-run-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Rig {
+                folders: Folders::new(d),
+                key: TestKey::new(7),
+                files: HashMap::new(),
+                spawned: RefCell::new(vec![]),
+                said: RefCell::new(vec![]),
+                fail_spawn_of: RefCell::new(None),
+            }
+        }
+
+        fn install(&self, version: &str, exe: &str) {
+            std::fs::create_dir_all(self.folders.app()).unwrap();
+            std::fs::write(self.folders.exe(), exe).unwrap();
+            std::fs::write(self.folders.version_file(), version).unwrap();
+        }
+
+        fn go(&self) -> (i32, Vec<String>) {
+            let fetch = FakeFetch {
+                files: self.files.clone(),
+                asked: RefCell::new(vec![]),
+            };
+            let key = self.key.public();
+            let spawn = |exe: &Path, root: &Path| -> std::io::Result<()> {
+                assert_eq!(root, self.folders.root());
+                let marker = std::fs::read_to_string(exe).unwrap();
+                if self.fail_spawn_of.borrow().as_deref() == Some(marker.as_str()) {
+                    return Err(std::io::Error::other("blocked"));
+                }
+                self.spawned.borrow_mut().push(marker);
+                Ok(())
+            };
+            let notify = |k: Kind, t: &str| self.said.borrow_mut().push((k, t.to_string()));
+            let deps = Deps {
+                fetch: &fetch,
+                key: &key,
+                spawn: &spawn,
+                notify: &notify,
+            };
+            let code = run(&self.folders, &deps);
+            (code, fetch.asked.into_inner())
+        }
+
+        fn log(&self) -> String {
+            std::fs::read_to_string(self.folders.log()).unwrap_or_default()
+        }
+    }
+
+    #[test]
+    fn first_start_installs_and_launches() {
+        let mut r = Rig::new("first");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        let (code, _) = r.go();
+        assert_eq!(code, 0, "{:?}", r.said.borrow());
+        assert!(r.folders.marker().is_file());
+        assert!(r.folders.data().is_dir());
+        assert_eq!(r.folders.installed().unwrap().to_string(), "1.0.3");
+        assert!(r.folders.app().join("loader").join("version.dll").is_file());
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.3"]);
+        assert!(r.said.borrow().is_empty());
+        assert!(r.log().contains("signature ok"));
+        assert!(!r.folders.app_new().exists());
+    }
+
+    #[test]
+    fn a_current_install_downloads_only_the_signature() {
+        let mut r = Rig::new("current");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        r.install("1.0.3", "mine");
+        let (code, asked) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(*r.spawned.borrow(), ["mine"]);
+    }
+
+    #[test]
+    fn a_newer_release_is_swapped_in_and_the_old_one_kept_until_the_next_start() {
+        let mut r = Rig::new("newer");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.4"]);
+        assert_eq!(r.folders.installed().unwrap().to_string(), "1.0.4");
+        assert_eq!(
+            std::fs::read_to_string(r.folders.app_old().join("phoecord.exe")).unwrap(),
+            "exe-1.0.3"
+        );
+        // The next start has nothing newer and drops app.old.
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert!(!r.folders.app_old().exists());
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.4", "exe-1.0.4"]);
+    }
+
+    #[test]
+    fn offline_with_an_app_just_launches_it() {
+        let r = Rig::new("offline");
+        r.install("1.0.3", "mine");
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["mine"]);
+        assert!(
+            r.said.borrow().is_empty(),
+            "no window for a missing network"
+        );
+        assert!(r.log().contains("update failed"));
+    }
+
+    #[test]
+    fn offline_on_the_first_start_says_so_and_launches_nothing() {
+        let r = Rig::new("offline1");
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(r.spawned.borrow().is_empty());
+        let said = r.said.borrow();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, Kind::Error);
+        assert!(said[0].1.contains("internet connection"));
+        assert!(!r.folders.app().exists());
+    }
+
+    #[test]
+    fn a_bad_signature_installs_nothing() {
+        let mut r = Rig::new("badsig");
+        // Published, but signed by a key that is not the launcher's.
+        let other = TestKey::new(9);
+        publish(&mut r.files, &other, "1.0.4", "evil");
+        r.install("1.0.3", "mine");
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(
+            *r.spawned.borrow(),
+            ["mine"],
+            "the installed one is started"
+        );
+        assert_eq!(r.folders.installed().unwrap().to_string(), "1.0.3");
+        assert!(!r.folders.app_new().exists() && !r.folders.app_old().exists());
+        let said = r.said.borrow();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, Kind::Warning);
+    }
+
+    #[test]
+    fn a_bad_signature_on_the_first_start_is_an_error() {
+        let mut r = Rig::new("badsig1");
+        publish(&mut r.files, &TestKey::new(9), "1.0.4", "evil");
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(r.spawned.borrow().is_empty());
+        assert!(!r.folders.app().exists());
+        assert_eq!(r.said.borrow()[0].0, Kind::Error);
+    }
+
+    #[test]
+    fn a_zip_that_does_not_match_the_list_is_not_unpacked() {
+        let mut r = Rig::new("hash");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        let url = format!(
+            "{}/v1.0.4/phoecord-v1.0.4-windows-x86_64.zip",
+            release::RELEASES
+        );
+        r.files.insert(url, release_zip("swapped-in-transit"));
+        r.install("1.0.3", "mine");
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["mine"]);
+        assert!(r.log().contains("does not match SHA256SUMS"));
+        assert!(!r.folders.app_new().exists());
+    }
+
+    #[test]
+    fn a_new_app_that_does_not_start_is_rolled_back() {
+        let mut r = Rig::new("rollback");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        *r.fail_spawn_of.borrow_mut() = Some("exe-1.0.4".into());
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.3"]);
+        assert_eq!(r.folders.installed().unwrap().to_string(), "1.0.3");
+        assert!(!r.folders.app_old().exists());
+        assert_eq!(r.said.borrow()[0].0, Kind::Warning);
+    }
+
+    #[test]
+    fn a_first_install_that_does_not_start_is_removed_for_the_next_try() {
+        let mut r = Rig::new("rollback1");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        *r.fail_spawn_of.borrow_mut() = Some("exe-1.0.4".into());
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(!r.folders.app().exists());
+        assert_eq!(r.said.borrow()[0].0, Kind::Error);
+    }
+
+    #[test]
+    fn an_installed_version_newer_than_the_release_is_left_alone() {
+        let mut r = Rig::new("downgrade");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        r.install("1.1.0", "dev");
+        let (code, asked) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(*r.spawned.borrow(), ["dev"]);
+    }
+}
