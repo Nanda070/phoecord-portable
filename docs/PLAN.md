@@ -30,7 +30,7 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | M1 | Portable mode in `phoecord.exe`: `portable.txt` → `PHOECORD_CONFIG`, `PHOECORD_DATA`, `LOCALAPPDATA` (loader), `LIBDISCORD_DATA_DIR`, `LIBDISCORD_ROAMING_DIR`, `TEMP` into `data\`; Phoenix only from `phoenix\`; the `dirs::*` call sites handled; unit tests for path resolution | ✅ merged (Nanda070/phoecord#687, 2026-12-12); live run with P5 |
 | M2 | No host writes in portable mode: autostart (Run key and Discord's own), shortcuts, adopting an install, early-access discovery, the NSIS self-update | 🔨 in progress (branch `feat/portable-no-host-writes` in the PhoeCord repo) |
 | M3 | Proxy CA: trust when a portable launch picks the proxy, untrust when Discord exits; a leftover from a crash is removed on the next start | ⏳ |
-| M4 | Every release also publishes `phoecord-<version>-windows-x86_64.zip` (the binaries, no installer) with its minisign signature, for the launcher | 🔨 in progress (branch `feat/release-windows-zip` in the PhoeCord repo) |
+| M4 | Every release also publishes `phoecord-v<version>-windows-x86_64.zip` (the binaries, no installer) with its minisign signature, for the launcher | ✅ merged (Nanda070/phoecord#690): `phoecord-v<version>-windows-x86_64.zip`, no top folder, `phoecord.exe` + `loader/version.dll`, covered by SHA256SUMS and its minisign signature; first seen on the next release |
 | M5 | Settings window (`phoecord-installer-gui`) on the same path resolution; ship it in portable if easy, else launcher only | ⏳ |
 
 ### In this repo
