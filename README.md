@@ -50,7 +50,7 @@ Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo
 
 1. `portable.txt` and `data\` are made if missing; a leftover `app.new\` is removed, and `app.old\` is removed once `app\` works (it was started once).
 2. `releases/latest/download/SHA256SUMS.minisig` is read (5 seconds in all, 20 on the first start; no GitHub API, so no rate limit). Its trusted comment `phoecord <version>` is the latest version.
-3. If `app\` is missing or older than `app\version.txt` says, `SHA256SUMS` is downloaded and checked against the signature with PhoeCord's release key (`update-key-2.pub`, built into the launcher), then `phoecord-v<version>-windows-x86_64.zip` is downloaded and checked against its hash in that list, and unpacked into `app.new\`.
+3. If `app\` is missing or its `version.txt` is older than the latest release, `SHA256SUMS` is downloaded and checked against the signature with PhoeCord's release key (`update-key-2.pub`, built into the launcher), then `phoecord-v<version>-windows-x86_64.zip` is downloaded and checked against its hash in that list, and unpacked into `app.new\`.
 4. `app\` becomes `app.old\`, `app.new\` becomes `app\`. If any step fails, the old `app\` stays; if the new one does not start, it is rolled back.
 5. `app\phoecord.exe launch --channel phoenix` is started and the launcher exits.
 
