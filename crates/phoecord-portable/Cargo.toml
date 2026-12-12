@@ -1,0 +1,30 @@
+[package]
+name = "phoecord-portable"
+description = "PhoeCord Portable: the launcher that installs and updates PhoeCord into its own folder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "phoecord-portable"
+path = "src/main.rs"
+
+[dependencies]
+minisign-verify = "0.3"
+semver = "1"
+sha2 = "0.11"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+base64 = "0.22"
+blake2 = "0.10"
+ed25519-dalek = "2"
