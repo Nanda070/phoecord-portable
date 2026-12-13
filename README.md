@@ -12,7 +12,7 @@
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a>
 </p>
 
-> **Status: the launcher is written (P1, P2), packaging and the first release are not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
+> **Status: the launcher and its CI and release workflows are written (P1, P2, P4); the first release is not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
 
 ## What it is
 
@@ -42,7 +42,7 @@ cargo build --release
 copy target\release\phoecord-portable.exe "PhoeCord Portable.exe"
 ```
 
-Cargo cannot name a binary with a space, so the release build is renamed when it is packaged (task P4). To try it, put `PhoeCord Portable.exe` in an empty folder and start it: it creates `portable.txt` and `data\`, downloads the latest PhoeCord release into `app\`, and starts `app\phoecord.exe launch --channel phoenix`. Every step is written to `data\launcher.log`.
+Cargo cannot name a binary with a space, so the release build is renamed when it is packaged (by the release workflow). To try it, put `PhoeCord Portable.exe` in an empty folder and start it: it creates `portable.txt` and `data\`, downloads the latest PhoeCord release into `app\`, and starts `app\phoecord.exe launch --channel phoenix`. Every step is written to `data\launcher.log`.
 
 Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (no network in the tests).
 
@@ -55,6 +55,16 @@ Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo
 5. `app\phoecord.exe launch --channel phoenix` is started and the launcher exits.
 
 Offline with PhoeCord already in `app\` just starts it. Offline on the first start, or a refused release, shows a message box.
+
+## Releasing
+
+Only the owner tags. CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `clippy -D warnings` and `cargo test` on Windows for every push to main and every PR.
+
+1. Bump `version` under `[workspace.package]` in `Cargo.toml` (and `Cargo.lock`: run `cargo check`), commit, merge to main.
+2. Tag the merge commit `vX.Y.Z` (a tag with `-`, like `v0.2.0-rc.1`, is a prerelease) and push the tag.
+3. `.github/workflows/release.yml` fails if the tag differs from the `Cargo.toml` version; otherwise it tests, builds, and publishes a release with `PhoeCord-Portable-X.Y.Z-win-x64.zip` and `SHA256SUMS`.
+
+The zip holds `PhoeCord Portable.exe`, `portable.txt`, `data\README.txt` (so the folder exists) and `LICENSE`. Its name is a contract: phoecord.dev/download and the Discord bot find it with `^PhoeCord-Portable-.*-win-x64\.zip$`.
 
 ## License
 
