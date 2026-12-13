@@ -20,7 +20,8 @@ pub struct Deps<'a> {
     /// Asks an OK / Cancel question; `true` for OK.
     pub confirm: &'a dyn Fn(&str) -> bool,
     /// Runs PhoeCord's Phoenix download (`exe phoenix install`) for the portable root, with a
-    /// window that shows how far it is for as long as it runs. `Err` is what to tell the user.
+    /// window that shows how far it is for as long as it runs. `Err` is the whole text to tell
+    /// the user (it already says what to do).
     pub install_phoenix: &'a dyn Fn(&Path, &Path) -> std::result::Result<(), String>,
     /// Starts `exe` as PhoeCord's settings window (`app\phoecord-installer.exe`, no arguments)
     /// with the portable root as its folder.
@@ -213,14 +214,7 @@ fn first_phoenix(folders: &Folders, deps: &Deps, log: &Log) -> bool {
         }
         Err(why) => {
             log.line(&format!("phoenix: install failed: {why}"));
-            (deps.notify)(
-                Kind::Error,
-                &format!(
-                    "Discord Phoenix could not be downloaded. Check the internet connection and \
-                     start again; the download continues where it stopped.\n\n{why}\n\n\
-                     See data\\launcher.log."
-                ),
-            );
+            (deps.notify)(Kind::Error, &format!("{why}\n\nSee data\\launcher.log."));
             false
         }
     }
