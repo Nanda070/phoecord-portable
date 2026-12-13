@@ -7,6 +7,7 @@
 pub mod fetch;
 pub mod log;
 pub mod package;
+pub mod phoenix;
 pub mod release;
 pub mod run;
 pub mod swap;

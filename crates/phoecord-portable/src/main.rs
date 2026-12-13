@@ -4,7 +4,7 @@
 use phoecord_portable::fetch::HttpFetch;
 use phoecord_portable::run::{Deps, LAUNCH_ARGS, run};
 use phoecord_portable::swap::Folders;
-use phoecord_portable::{release, ui};
+use phoecord_portable::{phoenix, release, ui};
 use std::path::Path;
 
 fn spawn(exe: &Path, root: &Path) -> std::io::Result<()> {
@@ -18,6 +18,16 @@ fn spawn(exe: &Path, root: &Path) -> std::io::Result<()> {
     }
     // PhoeCord keeps running on its own; the launcher does not wait for it.
     cmd.spawn().map(drop)
+}
+
+/// PhoeCord's own downloader, with a window that says how far it is.
+fn install_phoenix(exe: &Path, root: &Path) -> Result<(), String> {
+    let window = ui::Progress::open("Downloading Discord Phoenix (first start only)...");
+    phoenix::install(exe, root, &|line| {
+        if let Some(text) = phoenix::status(line) {
+            window.set(&text);
+        }
+    })
 }
 
 fn main() {
@@ -41,6 +51,8 @@ fn main() {
         key: release::UPDATE_KEY_2,
         spawn: &spawn,
         notify: &ui::message,
+        confirm: &ui::confirm,
+        install_phoenix: &install_phoenix,
     };
     std::process::exit(run(&folders, &deps));
 }

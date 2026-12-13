@@ -4,7 +4,7 @@ use crate::fetch::{Fetch, LOOKUP_LIMIT, ZIP_LIMIT};
 use crate::log::Log;
 use crate::swap::Folders;
 use crate::ui::Kind;
-use crate::{Failure, Result, package, release};
+use crate::{Failure, Result, package, phoenix, release};
 use semver::Version;
 use std::path::Path;
 
@@ -17,6 +17,11 @@ pub struct Deps<'a> {
     pub spawn: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
     /// Shows a message to the user.
     pub notify: &'a dyn Fn(Kind, &str),
+    /// Asks an OK / Cancel question; `true` for OK.
+    pub confirm: &'a dyn Fn(&str) -> bool,
+    /// Runs PhoeCord's Phoenix download (`exe phoenix install`) for the portable root, with a
+    /// window that shows how far it is for as long as it runs. `Err` is what to tell the user.
+    pub install_phoenix: &'a dyn Fn(&Path, &Path) -> std::result::Result<(), String>,
 }
 
 /// The arguments PhoeCord is started with.
@@ -74,6 +79,10 @@ pub fn run(folders: &Folders, deps: &Deps) -> i32 {
         }
     }
 
+    if !folders.phoenix_installed() && !first_phoenix(folders, deps, &log) {
+        return 1;
+    }
+
     match (deps.spawn)(&folders.exe(), folders.root()) {
         Ok(()) => {
             log.line("started app\\phoecord.exe launch --channel phoenix");
@@ -89,6 +98,45 @@ pub fn run(folders: &Folders, deps: &Deps) -> i32 {
                 &format!("Could not start PhoeCord:\n\n{e}\n\nSee data\\launcher.log."),
             );
             1
+        }
+    }
+}
+
+/// Discord Phoenix is not in `phoenix\`: asks, then has PhoeCord download it. `false` when nothing
+/// can be started (declined, or the download failed). Updates of Phoenix are PhoeCord's own:
+/// every `launch` starts them in the background.
+fn first_phoenix(folders: &Folders, deps: &Deps, log: &Log) -> bool {
+    log.line("phoenix: not installed");
+    if !(deps.confirm)(phoenix::CONFIRM) {
+        log.line("phoenix: download declined");
+        return false;
+    }
+    log.line("phoenix: downloading through phoecord.exe phoenix install");
+    match (deps.install_phoenix)(&folders.exe(), folders.root()) {
+        Ok(()) if folders.phoenix_installed() => {
+            log.line("phoenix: installed");
+            true
+        }
+        Ok(()) => {
+            log.line("phoenix: install finished but no client is in phoenix\\DiscordPhoenix\\app");
+            (deps.notify)(
+                Kind::Error,
+                "Discord Phoenix was downloaded, but no client was found in the phoenix folder.\n\n\
+                 Start again; if it repeats, see data\\launcher.log and data\\phoecord\\phoecord.log.",
+            );
+            false
+        }
+        Err(why) => {
+            log.line(&format!("phoenix: install failed: {why}"));
+            (deps.notify)(
+                Kind::Error,
+                &format!(
+                    "Discord Phoenix could not be downloaded. Check the internet connection and \
+                     start again; the download continues where it stopped.\n\n{why}\n\n\
+                     See data\\launcher.log."
+                ),
+            );
+            false
         }
     }
 }
@@ -206,6 +254,11 @@ mod tests {
         }
     }
 
+    fn put_phoenix(f: &Folders) {
+        std::fs::create_dir_all(f.phoenix_app()).unwrap();
+        std::fs::write(f.phoenix_app().join("Discord.exe"), "x").unwrap();
+    }
+
     /// A published release `version` signed by `key`.
     fn publish(files: &mut HashMap<String, Vec<u8>>, key: &TestKey, version: &str, exe: &str) {
         let v = Version::parse(version).unwrap();
@@ -227,6 +280,12 @@ mod tests {
         spawned: RefCell<Vec<String>>,
         said: RefCell<Vec<(Kind, String)>>,
         fail_spawn_of: RefCell<Option<String>>,
+        /// `Some(false)`: the user cancels the question.
+        answer: RefCell<bool>,
+        /// What the fake download does: `Ok(true)` puts a client in `phoenix\`.
+        phoenix_result: RefCell<std::result::Result<bool, String>>,
+        installs: RefCell<Vec<String>>,
+        asked_user: RefCell<Vec<String>>,
     }
 
     impl Rig {
@@ -242,13 +301,23 @@ mod tests {
                 spawned: RefCell::new(vec![]),
                 said: RefCell::new(vec![]),
                 fail_spawn_of: RefCell::new(None),
+                answer: RefCell::new(true),
+                phoenix_result: RefCell::new(Ok(true)),
+                installs: RefCell::new(vec![]),
+                asked_user: RefCell::new(vec![]),
             }
+        }
+
+        /// Phoenix is already in `phoenix\`.
+        fn have_phoenix(&self) {
+            put_phoenix(&self.folders);
         }
 
         fn install(&self, version: &str, exe: &str) {
             std::fs::create_dir_all(self.folders.app()).unwrap();
             std::fs::write(self.folders.exe(), exe).unwrap();
             std::fs::write(self.folders.version_file(), version).unwrap();
+            self.have_phoenix();
         }
 
         fn go(&self) -> (i32, Vec<String>) {
@@ -267,11 +336,32 @@ mod tests {
                 Ok(())
             };
             let notify = |k: Kind, t: &str| self.said.borrow_mut().push((k, t.to_string()));
+            let confirm = |t: &str| {
+                self.asked_user.borrow_mut().push(t.to_string());
+                *self.answer.borrow()
+            };
+            let install = |exe: &Path, root: &Path| -> std::result::Result<(), String> {
+                assert_eq!(root, self.folders.root());
+                self.installs
+                    .borrow_mut()
+                    .push(std::fs::read_to_string(exe).unwrap());
+                match &*self.phoenix_result.borrow() {
+                    Ok(put) => {
+                        if *put {
+                            put_phoenix(&self.folders);
+                        }
+                        Ok(())
+                    }
+                    Err(e) => Err(e.clone()),
+                }
+            };
             let deps = Deps {
                 fetch: &fetch,
                 key: &key,
                 spawn: &spawn,
                 notify: &notify,
+                confirm: &confirm,
+                install_phoenix: &install,
             };
             let code = run(&self.folders, &deps);
             (code, fetch.asked.into_inner())
@@ -296,6 +386,90 @@ mod tests {
         assert!(r.said.borrow().is_empty());
         assert!(r.log().contains("signature ok"));
         assert!(!r.folders.app_new().exists());
+        // Phoenix is downloaded by the PhoeCord that was just installed, after the question.
+        assert_eq!(r.asked_user.borrow().len(), 1);
+        assert!(r.asked_user.borrow()[0].contains("TERMS.md"));
+        assert_eq!(*r.installs.borrow(), ["exe-1.0.3"]);
+        assert!(r.folders.phoenix_installed());
+        assert!(r.log().contains("phoenix: installed"));
+    }
+
+    #[test]
+    fn phoenix_in_its_folder_is_not_downloaded_or_asked_about_again() {
+        let mut r = Rig::new("have-phoenix");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        r.install("1.0.3", "mine");
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert!(r.asked_user.borrow().is_empty());
+        assert!(r.installs.borrow().is_empty());
+        assert_eq!(*r.spawned.borrow(), ["mine"]);
+    }
+
+    #[test]
+    fn a_missing_phoenix_next_to_an_installed_app_is_downloaded_before_the_start() {
+        let r = Rig::new("no-phoenix");
+        r.install("1.0.3", "mine");
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        let (code, _) = r.go();
+        assert_eq!(code, 0, "offline is fine, the app is installed");
+        assert_eq!(*r.installs.borrow(), ["mine"]);
+        assert_eq!(*r.spawned.borrow(), ["mine"]);
+        assert!(r.said.borrow().is_empty());
+    }
+
+    #[test]
+    fn declining_the_phoenix_download_starts_nothing() {
+        let r = Rig::new("decline");
+        r.install("1.0.3", "mine");
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        *r.answer.borrow_mut() = false;
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(r.installs.borrow().is_empty());
+        assert!(r.spawned.borrow().is_empty());
+        assert!(r.log().contains("declined"));
+    }
+
+    #[test]
+    fn a_failed_phoenix_download_is_a_message_box_and_starts_nothing() {
+        let r = Rig::new("phoenix-fail");
+        r.install("1.0.3", "mine");
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        *r.phoenix_result.borrow_mut() = Err("exit code: 1: no connection".into());
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(r.spawned.borrow().is_empty());
+        let said = r.said.borrow();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, Kind::Error);
+        assert!(said[0].1.contains("no connection"));
+        assert!(said[0].1.contains("launcher.log"));
+        assert!(r.log().contains("phoenix: install failed"));
+    }
+
+    #[test]
+    fn a_download_that_leaves_no_client_is_an_error_too() {
+        let r = Rig::new("phoenix-empty");
+        r.install("1.0.3", "mine");
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        *r.phoenix_result.borrow_mut() = Ok(false);
+        let (code, _) = r.go();
+        assert_eq!(code, 1);
+        assert!(r.spawned.borrow().is_empty());
+        assert_eq!(r.said.borrow()[0].0, Kind::Error);
+    }
+
+    #[test]
+    fn the_app_is_updated_before_it_downloads_phoenix() {
+        // A new PhoeCord may know better how to install Phoenix: the swap comes first.
+        let mut r = Rig::new("order");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.installs.borrow(), ["exe-1.0.4"]);
     }
 
     #[test]

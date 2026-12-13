@@ -32,6 +32,7 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | M3 | Proxy CA: trust when a portable launch picks the proxy, untrust when Discord exits; a leftover from a crash is removed on the next start | ⏳ |
 | M4 | Every release also publishes `phoecord-v<version>-windows-x86_64.zip` (the binaries, no installer) with its minisign signature, for the launcher | ✅ merged (Nanda070/phoecord#690): `phoecord-v<version>-windows-x86_64.zip`, no top folder, `phoecord.exe` + `loader/version.dll`, covered by SHA256SUMS and its minisign signature; first seen on the next release |
 | M5 | Settings window (`phoecord-installer-gui`) on the same path resolution; ship it in portable if easy, else launcher only | ⏳ |
+| M6 | Optional polish for P3: a stable progress and exit-code contract for `phoecord phoenix install` (spec at the end of this file). P3 works without it | ⏳ spec only |
 
 ### In this repo
 
@@ -39,10 +40,27 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 |:---|:---|:---|
 | P1 | Launcher `PhoeCord Portable.exe` (Rust, no console, icon): first start downloads the latest PhoeCord zip and signature from GitHub releases, checks it with PhoeCord's release key (`update-key-2.pub`), unpacks to `app\`, writes `portable.txt`, runs `app\phoecord.exe launch --channel phoenix` | ✅ merged (this repo #1) |
 | P2 | Self-update: every start checks the latest release; a newer one is downloaded, checked and swapped into `app\`, the previous one kept until the new one starts | ✅ merged (this repo #1: `app.new\` → `app\` swap, `app.old\` removed on the next start, rollback) |
-| P3 | Phoenix on first start and its updates through PhoeCord's downloader into `phoenix\` (needs M1) | ⏳ |
+| P3 | Phoenix on first start and its updates through PhoeCord's downloader into `phoenix\` (needs M1) | 🔨 PR open (branch `feat/phoenix-download`): first start asks, then runs `app\phoecord.exe --lang en phoenix install --accept-terms` with a small progress window; updates are PhoeCord's (see below); live test with P5; optional polish in M6 |
 | P4 | CI: build the launcher, package `PhoeCord-Portable-<version>-win-x64.zip` (launcher, `portable.txt`, empty `data\`), publish a release | ✅ merged (this repo #2: `ci.yml`, `release.yml`, README release steps) |
 | P5 | Live test: unzip to a test folder, sign in, use, close; diff `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `HKCU\Software` before and after; decide cleanup | ⏳ |
 | P6 | Website: the Portable card on phoecord.dev/download points at this repo's latest release (prepared in the PhoeCord repo, live with the first release) | ⏳ |
 | P7 | ~~Linux~~ dropped: PhoeCord Portable is Windows only (owner, 2026-12-13: "portable только на windows") | ❌ not planned |
 
-Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6.
+Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6 (M6 any time after P3).
+
+## P3: how Phoenix gets into `phoenix\` (checked in PhoeCord's source, 2026-12-13)
+
+- **Download.** `phoecord phoenix install [--release stable|canary] [--accept-terms]` (`install_command` in `crates/phoecord-cli/src/phoenix_release.rs`) downloads the newest Phoenix package from Discord's manifest, checks its SHA-256, and unpacks it. In portable mode (M1) "the PC's `%LOCALAPPDATA%`" is `<root>\phoenix`, so it lands in `<root>\phoenix\DiscordPhoenix\app`; the Phoenix or Discord of the PC is never looked at. Shortcuts are skipped there (M2). Resumable: a stopped download continues from its `.part` file. It does not touch the registry.
+- **`launch` does not download a missing Phoenix.** `phoecord launch --channel phoenix` with nothing in `phoenix\` stops with "Phoenix is not installed" (`ChooseError::NotInstalled`); it downloads only a *build of a release* beside an installed client (`follow` in the same file). So the launcher runs `phoenix install` itself when `phoenix\DiscordPhoenix\app` has no client, then `launch`.
+- **Updates need nothing from the launcher.** Every `launch` of an installed Phoenix starts `phoecord phoenix-update` in the background (no window); the newer build goes beside the installed one (`phoecord-builds`, data under `data\phoenix`) and starts on the next launch if it passes `phoecord check`. `phoecord phoenix-update`'s log is `data\phoecord\phoenix-update.log`.
+- **Launcher side (this repo).** Order of a start: update `app\` (P2), then, if no client is in `phoenix\DiscordPhoenix\app`, an OK / Cancel question (Discord's binaries are downloaded from Discord, not shipped; the question names the ban risk and links PhoeCord's terms, whose acceptance `--accept-terms` records), then `phoenix install` with no console window and a small window ("Downloading Discord Phoenix: 30%", fed from PhoeCord's progress lines; `--lang en` keeps those lines in English), then `launch`. Cancel starts nothing. A failed download is a message box with the last lines PhoeCord printed; the next start continues it.
+
+### M6 spec (PhoeCord repo, optional)
+
+What is missing is a machine-readable contract; the launcher reads the human progress line today (the `(NN%)` of `cli-phoenix-update-downloading` in English) and the last stderr lines on failure. Asked for in `phoecord phoenix install`:
+
+1. `--progress` (or always when stdout is not a terminal): one line per step on stdout, `progress: <stage> <percent>` with `stage` one of `download`, `verify`, `unpack`, `done`, not localized.
+2. Distinct exit codes: `0` installed or already installed, `10` network, `11` hash mismatch / bad package, `12` disk (full, no rights), `1` anything else.
+3. (Nice to have) `phoecord launch --channel phoenix --install-missing`: the same install when nothing is in `phoenix\`, so a restart of a half-installed folder needs no launcher step. `--accept-terms` stays explicit.
+
+The launcher then reads the lines instead of `%` and shows the exit code's meaning instead of the raw tail.

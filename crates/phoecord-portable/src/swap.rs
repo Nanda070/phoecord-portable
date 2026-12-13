@@ -11,6 +11,29 @@ pub const MARKER: &str = "portable.txt";
 const MARKER_TEXT: &str = "PhoeCord Portable: this file turns PhoeCord's portable mode on.\r\n\
 Everything PhoeCord and Discord keep is in the data folder next to it.\r\n";
 
+/// The executable names PhoeCord looks for in a Phoenix folder (`discord_build::CLIENTS`).
+const PHOENIX_CLIENTS: [&str; 4] = [
+    "Discord.exe",
+    "DiscordDevelopment.exe",
+    "DiscordPTB.exe",
+    "DiscordCanary.exe",
+];
+
+/// `runtime_executable` of a `discord-packaging.json`, when it is a bare file name. Read by hand
+/// (one string field) so the launcher needs no JSON library.
+fn packaged_name(json: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(json).ok()?;
+    let rest = &text[text.find("\"runtime_executable\"")? + "\"runtime_executable\"".len()..];
+    let rest = rest
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start()
+        .strip_prefix('"')?;
+    let name = &rest[..rest.find('"')?];
+    (!name.is_empty() && !name.contains(['\\', '/', ':']) && !name.contains(".."))
+        .then(|| name.to_string())
+}
+
 /// The folders of one portable install.
 #[derive(Clone, Debug)]
 pub struct Folders {
@@ -47,6 +70,25 @@ impl Folders {
     }
     pub fn version_file(&self) -> PathBuf {
         self.app().join("version.txt")
+    }
+
+    /// `phoenix\`: Discord Phoenix, downloaded and updated by PhoeCord (never by the launcher).
+    pub fn phoenix(&self) -> PathBuf {
+        self.root.join("phoenix")
+    }
+    /// Where PhoeCord's portable mode installs and finds Phoenix: `phoenix\DiscordPhoenix\app`.
+    pub fn phoenix_app(&self) -> PathBuf {
+        self.phoenix().join("DiscordPhoenix").join("app")
+    }
+    /// Whether a Phoenix client is in `phoenix\DiscordPhoenix\app`: the executable
+    /// `discord-packaging.json` names, else one of the names PhoeCord knows.
+    pub fn phoenix_installed(&self) -> bool {
+        let app = self.phoenix_app();
+        let named = std::fs::read(app.join("discord-packaging.json"))
+            .ok()
+            .and_then(|b| packaged_name(&b))
+            .is_some_and(|n| app.join(n).is_file());
+        named || PHOENIX_CLIENTS.iter().any(|name| app.join(name).is_file())
     }
 
     /// `portable.txt` and `data\` exist.
@@ -153,6 +195,44 @@ mod tests {
 
     fn marker(dir: &Path) -> String {
         std::fs::read_to_string(dir.join("phoecord.exe")).unwrap()
+    }
+
+    #[test]
+    fn phoenix_is_found_by_a_known_name_or_by_discord_packaging_json() {
+        let f = folders("phoenix");
+        assert!(!f.phoenix_installed());
+        let app = f.phoenix_app();
+        assert!(app.ends_with(Path::new("phoenix").join("DiscordPhoenix").join("app")));
+        std::fs::create_dir_all(&app).unwrap();
+        assert!(!f.phoenix_installed(), "an empty folder is not an install");
+        std::fs::write(app.join("Other.exe"), "x").unwrap();
+        assert!(!f.phoenix_installed());
+        std::fs::write(
+            app.join("discord-packaging.json"),
+            r#"{ "runtime_executable" : "Other.exe" }"#,
+        )
+        .unwrap();
+        assert!(f.phoenix_installed());
+        std::fs::remove_file(app.join("Other.exe")).unwrap();
+        std::fs::write(app.join("DiscordCanary.exe"), "x").unwrap();
+        assert!(f.phoenix_installed());
+    }
+
+    #[test]
+    fn a_packaging_name_with_a_path_is_ignored() {
+        assert_eq!(
+            packaged_name(br#"{"runtime_executable":"A.exe"}"#).as_deref(),
+            Some("A.exe")
+        );
+        assert_eq!(
+            packaged_name(br#"{"runtime_executable":"..\\A.exe"}"#),
+            None
+        );
+        assert_eq!(
+            packaged_name(br#"{"runtime_executable":"sub/A.exe"}"#),
+            None
+        );
+        assert_eq!(packaged_name(br#"{"x":1}"#), None);
     }
 
     #[test]
