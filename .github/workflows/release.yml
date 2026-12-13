@@ -1,0 +1,92 @@
+name: Release
+
+# A `v*` tag builds PhoeCord Portable on Windows, packages
+# PhoeCord-Portable-<version>-win-x64.zip with SHA256SUMS and publishes a GitHub release.
+# The zip name is a contract: phoecord.dev/download (site/src/lib/release.ts in Nanda070/phoecord)
+# and the Discord bot match `^PhoeCord-Portable-.*-win-x64\.zip$`.
+# Tags are pushed by the owner only. A tag with `-` is a prerelease.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: build, package, publish
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag matches Cargo.toml
+        id: version
+        shell: bash
+        run: |
+          # The launcher's own version and the zip name come from Cargo.toml, so a tag that does not
+          # match would publish a wrong build. Bump [workspace.package] version first.
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n1)
+          echo "Cargo.toml version: $version"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version (expected v$version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked -p phoecord-portable
+
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip_name="PhoeCord-Portable-$VERSION-win-x64.zip"
+          mkdir -p stage/data out
+          cp target/release/phoecord-portable.exe "stage/PhoeCord Portable.exe"
+          cp LICENSE stage/LICENSE
+          printf '%s\r\n' 'This file turns on PhoeCord portable mode: PhoeCord keeps all its data in the data folder next to it.' > stage/portable.txt
+          printf '%s\r\n' 'PhoeCord Portable keeps your sign-in, config, plugins, themes and logs in this folder.' > stage/data/README.txt
+          7z a -tzip "out/$zip_name" ./stage/* > /dev/null
+          7z l "out/$zip_name"
+          cd out
+          sha256sum "$zip_name" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes
+        shell: bash
+        run: |
+          cat > notes.md <<'NOTE'
+          Unzip anywhere, run `PhoeCord Portable.exe`. It downloads PhoeCord and Discord Phoenix on first start and updates itself afterwards. Everything stays in the folder (`data\`).
+
+          Windows x64 only. Check the zip with `SHA256SUMS`.
+          NOTE
+
+      - name: Create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          flags=()
+          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" out/*.zip out/SHA256SUMS \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --verify-tag \
+            "${flags[@]}"
