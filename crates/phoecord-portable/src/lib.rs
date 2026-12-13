@@ -4,6 +4,7 @@
 //! `app\phoecord.exe launch --channel phoenix`. PhoeCord's portable mode (`portable.txt`) puts
 //! everything else into `data\` and `phoenix\`.
 
+pub mod entry;
 pub mod fetch;
 pub mod log;
 pub mod package;

@@ -68,6 +68,11 @@ impl Folders {
     pub fn exe(&self) -> PathBuf {
         self.app().join("phoecord.exe")
     }
+    /// PhoeCord's settings window, shipped in PhoeCord's release zip after 1.0.3.
+    pub fn installer(&self) -> PathBuf {
+        self.app().join("phoecord-installer.exe")
+    }
+
     pub fn version_file(&self) -> PathBuf {
         self.app().join("version.txt")
     }

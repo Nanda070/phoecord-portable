@@ -11,6 +11,10 @@ repository.workspace = true
 name = "phoecord-portable"
 path = "src/main.rs"
 
+[[bin]]
+name = "phoecord-settings"
+path = "src/bin/phoecord-settings.rs"
+
 [dependencies]
 minisign-verify = "0.3"
 semver = "1"

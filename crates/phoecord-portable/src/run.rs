@@ -6,7 +6,7 @@ use crate::swap::Folders;
 use crate::ui::Kind;
 use crate::{Failure, Result, package, phoenix, release};
 use semver::Version;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What a start needs from the outside; tests replace all of it.
 pub struct Deps<'a> {
@@ -22,13 +22,58 @@ pub struct Deps<'a> {
     /// Runs PhoeCord's Phoenix download (`exe phoenix install`) for the portable root, with a
     /// window that shows how far it is for as long as it runs. `Err` is what to tell the user.
     pub install_phoenix: &'a dyn Fn(&Path, &Path) -> std::result::Result<(), String>,
+    /// Starts `exe` as PhoeCord's settings window (`app\phoecord-installer.exe`, no arguments)
+    /// with the portable root as its folder.
+    pub spawn_settings: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
 }
+
+/// What a start is for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    /// `PhoeCord Portable.exe`: update, get Phoenix, start Discord with PhoeCord.
+    Launch,
+    /// `PhoeCord Settings.exe` or `--settings`: update, open PhoeCord's settings window only.
+    Settings,
+}
+
+/// The command-line flag that makes `PhoeCord Portable.exe` behave like `PhoeCord Settings.exe`.
+pub const SETTINGS_FLAG: &str = "--settings";
+
+/// What opening the settings window comes to, once the update step is over.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettingsTarget {
+    /// Start this file.
+    Start(PathBuf),
+    /// `app\` exists but has no `phoecord-installer.exe` (PhoeCord 1.0.3 or older).
+    InstallerMissing,
+    /// There is no `app\` at all (the first download failed or was not possible).
+    AppMissing,
+}
+
+/// Decides what the settings entry starts.
+pub fn settings_target(folders: &Folders) -> SettingsTarget {
+    if !folders.exe().is_file() {
+        SettingsTarget::AppMissing
+    } else if folders.installer().is_file() {
+        SettingsTarget::Start(folders.installer())
+    } else {
+        SettingsTarget::InstallerMissing
+    }
+}
+
+const NO_SETTINGS_YET: &str = "The settings window comes with a newer PhoeCord. This PhoeCord \
+     does not have it yet; the launcher will fetch it on the next update. Try again later.";
 
 /// The arguments PhoeCord is started with.
 pub const LAUNCH_ARGS: [&str; 3] = ["launch", "--channel", "phoenix"];
 
 /// Checks for a newer release, installs it, starts PhoeCord. Returns the process exit code.
 pub fn run(folders: &Folders, deps: &Deps) -> i32 {
+    run_mode(Mode::Launch, folders, deps)
+}
+
+/// Same first-start and update steps as `run`, then what `mode` asks for. Returns the exit code.
+pub fn run_mode(mode: Mode, folders: &Folders, deps: &Deps) -> i32 {
     let log = match folders.ensure() {
         Ok(()) => Log::open(&folders.log()),
         Err(e) => {
@@ -37,7 +82,7 @@ pub fn run(folders: &Folders, deps: &Deps) -> i32 {
         }
     };
     log.line(&format!(
-        "start {} in {}",
+        "start {} ({mode:?}) in {}",
         env!("CARGO_PKG_VERSION"),
         folders.root().display()
     ));
@@ -79,6 +124,10 @@ pub fn run(folders: &Folders, deps: &Deps) -> i32 {
         }
     }
 
+    if mode == Mode::Settings {
+        return open_settings(folders, deps, &log);
+    }
+
     if !folders.phoenix_installed() && !first_phoenix(folders, deps, &log) {
         return 1;
     }
@@ -96,6 +145,42 @@ pub fn run(folders: &Folders, deps: &Deps) -> i32 {
             (deps.notify)(
                 Kind::Error,
                 &format!("Could not start PhoeCord:\n\n{e}\n\nSee data\\launcher.log."),
+            );
+            1
+        }
+    }
+}
+
+/// Starts the settings window. Never touches Discord or Phoenix.
+fn open_settings(folders: &Folders, deps: &Deps, log: &Log) -> i32 {
+    match settings_target(folders) {
+        SettingsTarget::Start(exe) => match (deps.spawn_settings)(&exe, folders.root()) {
+            Ok(()) => {
+                log.line("started app\\phoecord-installer.exe");
+                0
+            }
+            Err(e) => {
+                log.line(&format!("could not start app\\phoecord-installer.exe: {e}"));
+                (deps.notify)(
+                    Kind::Error,
+                    &format!(
+                        "Could not start the PhoeCord settings window:\n\n{e}\n\nSee data\\launcher.log."
+                    ),
+                );
+                1
+            }
+        },
+        SettingsTarget::InstallerMissing => {
+            log.line("settings: app\\phoecord-installer.exe is missing (an older PhoeCord)");
+            (deps.notify)(Kind::Warning, NO_SETTINGS_YET);
+            1
+        }
+        SettingsTarget::AppMissing => {
+            log.line("settings: no app");
+            (deps.notify)(
+                Kind::Error,
+                "PhoeCord is not installed in this folder yet. Check the internet connection and \
+                 start again.",
             );
             1
         }
@@ -285,6 +370,7 @@ mod tests {
         /// What the fake download does: `Ok(true)` puts a client in `phoenix\`.
         phoenix_result: RefCell<std::result::Result<bool, String>>,
         installs: RefCell<Vec<String>>,
+        settings_spawned: RefCell<Vec<PathBuf>>,
         asked_user: RefCell<Vec<String>>,
     }
 
@@ -304,6 +390,7 @@ mod tests {
                 answer: RefCell::new(true),
                 phoenix_result: RefCell::new(Ok(true)),
                 installs: RefCell::new(vec![]),
+                settings_spawned: RefCell::new(vec![]),
                 asked_user: RefCell::new(vec![]),
             }
         }
@@ -321,6 +408,10 @@ mod tests {
         }
 
         fn go(&self) -> (i32, Vec<String>) {
+            self.go_mode(Mode::Launch)
+        }
+
+        fn go_mode(&self, mode: Mode) -> (i32, Vec<String>) {
             let fetch = FakeFetch {
                 files: self.files.clone(),
                 asked: RefCell::new(vec![]),
@@ -355,6 +446,11 @@ mod tests {
                     Err(e) => Err(e.clone()),
                 }
             };
+            let spawn_settings = |exe: &Path, root: &Path| -> std::io::Result<()> {
+                assert_eq!(root, self.folders.root());
+                self.settings_spawned.borrow_mut().push(exe.to_path_buf());
+                Ok(())
+            };
             let deps = Deps {
                 fetch: &fetch,
                 key: &key,
@@ -362,14 +458,92 @@ mod tests {
                 notify: &notify,
                 confirm: &confirm,
                 install_phoenix: &install,
+                spawn_settings: &spawn_settings,
             };
-            let code = run(&self.folders, &deps);
+            let code = run_mode(mode, &self.folders, &deps);
             (code, fetch.asked.into_inner())
         }
 
         fn log(&self) -> String {
             std::fs::read_to_string(self.folders.log()).unwrap_or_default()
         }
+    }
+
+    /// An installed app of the newest version, with the settings window beside it.
+    fn install_with_settings(r: &Rig) {
+        r.install("1.0.3", "mine");
+        std::fs::write(r.folders.installer(), "settings").unwrap();
+    }
+
+    #[test]
+    fn settings_target_tells_installer_missing_and_app_missing_apart() {
+        let r = Rig::new("target");
+        assert_eq!(settings_target(&r.folders), SettingsTarget::AppMissing);
+        r.install("1.0.3", "mine");
+        assert_eq!(
+            settings_target(&r.folders),
+            SettingsTarget::InstallerMissing
+        );
+        std::fs::write(r.folders.installer(), "settings").unwrap();
+        assert_eq!(
+            settings_target(&r.folders),
+            SettingsTarget::Start(r.folders.installer())
+        );
+    }
+
+    #[test]
+    fn settings_starts_the_installer_and_nothing_of_discord() {
+        let mut r = Rig::new("settings-ok");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        install_with_settings(&r);
+        // No Phoenix in the folder: settings must not ask about it or download it.
+        std::fs::remove_dir_all(r.folders.phoenix()).unwrap();
+        let (code, _) = r.go_mode(Mode::Settings);
+        assert_eq!(code, 0, "{:?}", r.said.borrow());
+        assert_eq!(*r.settings_spawned.borrow(), [r.folders.installer()]);
+        assert!(r.spawned.borrow().is_empty());
+        assert!(r.installs.borrow().is_empty());
+        assert!(r.asked_user.borrow().is_empty());
+        assert!(r.said.borrow().is_empty());
+    }
+
+    #[test]
+    fn settings_with_an_old_app_says_a_newer_phoecord_brings_it() {
+        let r = Rig::new("settings-old");
+        r.install("1.0.3", "mine");
+        let (code, _) = r.go_mode(Mode::Settings);
+        assert_eq!(code, 1);
+        assert!(r.settings_spawned.borrow().is_empty());
+        assert!(r.spawned.borrow().is_empty());
+        let said = r.said.borrow();
+        assert_eq!(said.len(), 1);
+        assert!(said[0].1.contains("newer PhoeCord"));
+        assert!(said[0].1.contains("next update"));
+    }
+
+    #[test]
+    fn settings_on_a_first_start_unpacks_the_app_first_then_reports_a_missing_installer() {
+        let mut r = Rig::new("settings-first");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        let (code, asked) = r.go_mode(Mode::Settings);
+        // The packaged test release (an old one) has no installer, but the download happened.
+        assert!(asked.iter().any(|u| u.ends_with(".zip")), "{asked:?}");
+        assert_eq!(r.folders.installed().unwrap().to_string(), "1.0.3");
+        assert_eq!(code, 1);
+        assert!(r.spawned.borrow().is_empty());
+        assert!(r.installs.borrow().is_empty());
+        assert!(r.asked_user.borrow().is_empty());
+        assert!(r.said.borrow()[0].1.contains("newer PhoeCord"));
+    }
+
+    #[test]
+    fn settings_with_no_app_and_no_network_says_so() {
+        let r = Rig::new("settings-offline");
+        let (code, _) = r.go_mode(Mode::Settings);
+        assert_eq!(code, 1);
+        assert!(r.settings_spawned.borrow().is_empty());
+        assert_eq!(r.said.borrow().len(), 1);
+        assert_eq!(r.said.borrow()[0].0, Kind::Error);
     }
 
     #[test]
