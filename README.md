@@ -12,7 +12,7 @@
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a>
 </p>
 
-> **Status: the launcher and its CI and release workflows are written (P1, P2, P4); the first release is not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
+> **Status: the launcher, its CI and release workflows, and Phoenix's first-start download are written (P1 to P4); the first release is not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
 
 ## What it is
 
@@ -52,9 +52,10 @@ Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo
 2. `releases/latest/download/SHA256SUMS.minisig` is read (5 seconds in all, 20 on the first start; no GitHub API, so no rate limit). Its trusted comment `phoecord <version>` is the latest version.
 3. If `app\` is missing or its `version.txt` is older than the latest release, `SHA256SUMS` is downloaded and checked against the signature with PhoeCord's release key (`update-key-2.pub`, built into the launcher), then `phoecord-v<version>-windows-x86_64.zip` is downloaded and checked against its hash in that list, and unpacked into `app.new\`.
 4. `app\` becomes `app.old\`, `app.new\` becomes `app\`. If any step fails, the old `app\` stays; if the new one does not start, it is rolled back.
-5. `app\phoecord.exe launch --channel phoenix` is started and the launcher exits.
+5. If `phoenix\DiscordPhoenix\app` has no Discord client (the first start), a question says Discord is downloaded from Discord into `phoenix\`, names the account risk and links PhoeCord's terms; OK runs `app\phoecord.exe --lang en phoenix install --accept-terms` (PhoeCord's own downloader, checked against Discord's SHA-256) with a small window showing the percent. Cancel starts nothing. A failed download is a message box; the next start continues it.
+6. `app\phoecord.exe launch --channel phoenix` is started and the launcher exits. Phoenix updates are PhoeCord's: every launch starts the update of Phoenix in the background and the new build is used on the next start.
 
-Offline with PhoeCord already in `app\` just starts it. Offline on the first start, or a refused release, shows a message box.
+Offline with PhoeCord and Phoenix already in place just starts them. Offline on the first start, a refused release, or a failed Phoenix download shows a message box.
 
 ## Releasing
 
