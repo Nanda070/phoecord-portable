@@ -1,4 +1,4 @@
-//! Embeds the icon and version info in `PhoeCord Portable.exe` (Windows only).
+//! Embeds the icon and version info in `PhoeCord Portable.exe` and `PhoeCord Settings.exe` (Windows only).
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
