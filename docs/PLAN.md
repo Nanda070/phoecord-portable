@@ -40,7 +40,7 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | P1 | Launcher `PhoeCord Portable.exe` (Rust, no console, icon): first start downloads the latest PhoeCord zip and signature from GitHub releases, checks it with PhoeCord's release key (`update-key-2.pub`), unpacks to `app\`, writes `portable.txt`, runs `app\phoecord.exe launch --channel phoenix` | 🔨 PR open (branch `feat/launcher`) |
 | P2 | Self-update: every start checks the latest release; a newer one is downloaded, checked and swapped into `app\`, the previous one kept until the new one starts | 🔨 PR open (same PR as P1: `app.new\` → `app\` swap, `app.old\` removed on the next start, rollback) |
 | P3 | Phoenix on first start and its updates through PhoeCord's downloader into `phoenix\` (needs M1) | ⏳ |
-| P4 | CI: build the launcher, package `PhoeCord-Portable-<version>-win-x64.zip` (launcher, `portable.txt`, empty `data\`), publish a release | ⏳ |
+| P4 | CI: build the launcher, package `PhoeCord-Portable-<version>-win-x64.zip` (launcher, `portable.txt`, empty `data\`), publish a release | 🔨 PR open (branch `feat/ci-release`: `ci.yml`, `release.yml`, README release steps) |
 | P5 | Live test: unzip to a test folder, sign in, use, close; diff `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `HKCU\Software` before and after; decide cleanup | ⏳ |
 | P6 | Website: the Portable card on phoecord.dev/download points at this repo's latest release (prepared in the PhoeCord repo, live with the first release) | ⏳ |
 | P7 | ~~Linux~~ dropped: PhoeCord Portable is Windows only (owner, 2026-12-13: "portable только на windows") | ❌ not planned |
