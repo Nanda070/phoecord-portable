@@ -31,7 +31,7 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | M2 | No host writes in portable mode: autostart (Run key and Discord's own), shortcuts, adopting an install, early-access discovery, the NSIS self-update | ✅ merged (Nanda070/phoecord#693) |
 | M3 | Proxy CA: trust when a portable launch picks the proxy, untrust when Discord exits; a leftover from a crash is removed on the next start | ✅ merged (Nanda070/phoecord#713); in the first PhoeCord release after 1.0.3; live run with P5 |
 | M4 | Every release also publishes `phoecord-v<version>-windows-x86_64.zip` (the binaries, no installer) with its minisign signature, for the launcher | ✅ merged (Nanda070/phoecord#690): `phoecord-v<version>-windows-x86_64.zip`, no top folder, `phoecord.exe` + `loader/version.dll`, covered by SHA256SUMS and its minisign signature; first seen on the next release |
-| M5 | Settings window (`phoecord-installer-gui`) on the same path resolution; ship it in portable if easy, else launcher only | ✅ merged (Nanda070/phoecord#716): `phoecord-installer.exe` ships in the zip, host-writing actions hidden in portable; the launcher still needs a "Settings" entry that starts `app\phoecord-installer.exe` |
+| M5 | Settings window (`phoecord-installer-gui`) on the same path resolution; ship it in portable if easy, else launcher only | ✅ merged (Nanda070/phoecord#716): `phoecord-installer.exe` ships in the zip, host-writing actions hidden in portable; the launcher entry is P8 |
 | M6 | Optional polish for P3: a stable progress and exit-code contract for `phoecord phoenix install` (spec at the end of this file). P3 works without it | ⏳ spec only |
 
 ### In this repo
@@ -45,8 +45,9 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 | P5 | Live test: unzip to a test folder, sign in, use, close; diff `%APPDATA%`, `%LOCALAPPDATA%`, `%TEMP%`, `HKCU\Software` before and after; decide cleanup | ⏳ launcher built; waits for a moment the owner's own Discord can be closed (2026-12-13) |
 | P6 | Website: the Portable card on phoecord.dev/download points at this repo's latest release (prepared in the PhoeCord repo, live with the first release) | ⏳ |
 | P7 | ~~Linux~~ dropped: PhoeCord Portable is Windows only (owner, 2026-12-13: "portable только на windows") | ❌ not planned |
+| P8 | Settings entry: `PhoeCord Settings.exe` (second `[[bin]]`, no console, same icon) and `PhoeCord Portable.exe --settings` run the same first-start/update steps, then start `app\phoecord-installer.exe` detached and exit; without Discord or Phoenix. A missing installer (PhoeCord 1.0.3 or older) is a message box that a newer PhoeCord brings it. Shipped in the zip root | 🔨 PR open (branch `feat/settings-entry`) |
 
-Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6 (M6 any time after P3).
+Order: M1 → M2 → M4 → P1 → P2 → P3 → M3 → P4 → P5 → M5 → P6 (P8 after M5) (M6 any time after P3).
 
 ## P3: how Phoenix gets into `phoenix\` (checked in PhoeCord's source, 2026-12-13)
 

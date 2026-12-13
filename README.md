@@ -21,6 +21,7 @@ A small launcher, `PhoeCord Portable.exe`. On first start it downloads the lates
 ```
 PhoeCord Portable\
   PhoeCord Portable.exe   the launcher
+  PhoeCord Settings.exe   opens PhoeCord's settings window
   portable.txt            turns PhoeCord's portable mode on
   app\                    PhoeCord (downloaded and updated by the launcher)
   phoenix\                Discord Phoenix (downloaded and updated by PhoeCord)
@@ -31,6 +32,10 @@ PhoeCord Portable\
 - **No Discord inside the zip.** Phoenix is downloaded from Discord on first start, the same way the installer does it.
 - **Leaves the PC clean.** No autostart, no shortcuts, no registry entries of its own. If PhoeCord has to route Discord through its local proxy, its certificate is trusted only for that session and removed when Discord closes.
 
+### Settings
+
+Run `PhoeCord Settings.exe` (or `PhoeCord Portable.exe --settings`) to open PhoeCord's settings window for this folder. It does the same first-start and update steps as the launcher to have `app\` in place (download, signature, unpack), then starts `app\phoecord-installer.exe` and exits. It never starts Discord and never downloads Phoenix. PhoeCord 1.0.3 and older have no settings window: a message says it comes with a newer PhoeCord, and the launcher fetches it on the next update.
+
 Windows (x64) only.
 
 ## Building
@@ -40,9 +45,10 @@ Windows, Rust 1.88 or newer (MSVC toolchain; the TLS library needs `cmake` and a
 ```
 cargo build --release
 copy target\release\phoecord-portable.exe "PhoeCord Portable.exe"
+copy target\release\phoecord-settings.exe "PhoeCord Settings.exe"
 ```
 
-Cargo cannot name a binary with a space, so the release build is renamed when it is packaged (by the release workflow). To try it, put `PhoeCord Portable.exe` in an empty folder and start it: it creates `portable.txt` and `data\`, downloads the latest PhoeCord release into `app\`, and starts `app\phoecord.exe launch --channel phoenix`. Every step is written to `data\launcher.log`.
+Cargo cannot name a binary with a space, so the release builds are renamed when they are packaged (by the release workflow). To try it, put `PhoeCord Portable.exe` in an empty folder and start it: it creates `portable.txt` and `data\`, downloads the latest PhoeCord release into `app\`, and starts `app\phoecord.exe launch --channel phoenix`. Every step is written to `data\launcher.log`.
 
 Checks: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (no network in the tests).
 
@@ -65,7 +71,7 @@ Only the owner tags. CI (`.github/workflows/ci.yml`) runs `cargo fmt --check`, `
 2. Tag the merge commit `vX.Y.Z` (a tag with `-`, like `v0.2.0-rc.1`, is a prerelease) and push the tag.
 3. `.github/workflows/release.yml` fails if the tag differs from the `Cargo.toml` version; otherwise it tests, builds, and publishes a release with `PhoeCord-Portable-X.Y.Z-win-x64.zip` and `SHA256SUMS`.
 
-The zip holds `PhoeCord Portable.exe`, `portable.txt`, `data\README.txt` (so the folder exists) and `LICENSE`. Its name is a contract: phoecord.dev/download and the Discord bot find it with `^PhoeCord-Portable-.*-win-x64\.zip$`.
+The zip holds `PhoeCord Portable.exe`, `PhoeCord Settings.exe`, `portable.txt`, `data\README.txt` (so the folder exists) and `LICENSE`. Its name is a contract: phoecord.dev/download and the Discord bot find it with `^PhoeCord-Portable-.*-win-x64\.zip$`.
 
 ## License
 
