@@ -12,7 +12,15 @@
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a>
 </p>
 
-> **Status: the launcher, its CI and release workflows, and Phoenix's first-start download are written (P1 to P4); the first release is not.** The work is tracked in [docs/PLAN.md](docs/PLAN.md). Until the first release, use the regular installer from [phoecord.dev/download](https://phoecord.dev/download).
+> **Status: released.** [PhoeCord Portable 0.1.0](https://github.com/Nanda070/phoecord-portable/releases/latest) (2026-12-14), running PhoeCord 1.0.8 or newer. Download it from [phoecord.dev/download](https://phoecord.dev/download) or the [releases](https://github.com/Nanda070/phoecord-portable/releases). What was done and what is open: [docs/PLAN.md](docs/PLAN.md).
+
+## Getting started
+
+1. Download `PhoeCord-Portable-<version>-win-x64.zip` and unzip it anywhere (a folder you can write to, or a USB stick).
+2. Run `PhoeCord Portable.exe`. On first start it downloads PhoeCord, then asks before downloading Discord Phoenix from Discord (about 650 MB).
+3. Sign in. Next starts are quick and update PhoeCord and Phoenix by themselves.
+
+Windows may warn on first run: the binaries are not code-signed yet. Smart App Control (Windows 11) blocks unsigned programs outright; it has no per-file exception.
 
 ## What it is
 
@@ -30,7 +38,8 @@ PhoeCord Portable\
 
 - **Updates itself.** Every start checks for a new PhoeCord release (signature checked with the same key as the installer's updater) and swaps `app\`; Phoenix updates as it does in a normal install. Nothing to download by hand.
 - **No Discord inside the zip.** Phoenix is downloaded from Discord on first start, the same way the installer does it.
-- **Leaves the PC clean.** No autostart, no shortcuts, no registry entries of its own. If PhoeCord has to route Discord through its local proxy, its certificate is trusted only for that session and removed when Discord closes.
+- **Leaves the PC clean.** No autostart, no shortcuts, no registry entries of its own. The sign-in is kept in `data\` (not in Windows' Credential Manager), and the cache Phoenix writes to `%LOCALAPPDATA%\DiscordPhoenix` is removed when Discord closes. If PhoeCord routes Discord through its local proxy, it needs one trusted certificate per PC: it reuses the installed PhoeCord's, else makes one shared by every portable folder (`%LOCALAPPDATA%\PhoeCord-Portable\`), trusted once and kept.
+- **Runs beside an installed Discord or PhoeCord** with its own proxy, settings and plugins, without touching theirs.
 
 ### Settings
 
