@@ -11,6 +11,7 @@ pub mod package;
 pub mod phoenix;
 pub mod release;
 pub mod run;
+pub mod stall;
 pub mod swap;
 pub mod ui;
 
