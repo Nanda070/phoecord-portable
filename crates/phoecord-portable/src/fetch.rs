@@ -1,7 +1,8 @@
 //! The network: HTTPS GETs with a size limit and a time budget.
 
 use crate::{Failure, Result};
-use std::time::{Duration, Instant};
+use std::cell::Cell;
+use std::time::Duration;
 
 /// Replies up to this size (the signature, `SHA256SUMS`) are lookups; bigger limits are downloads.
 pub const LOOKUP_LIMIT: u64 = 1024 * 1024;
@@ -13,10 +14,11 @@ pub trait Fetch {
     fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>>;
 }
 
-/// The real network. All lookups of one start share one short budget, so a dead network cannot
-/// hold the start; the zip download gets its own, longer one.
+/// The real network. The first lookup of a start has a short limit, so a dead network cannot hold
+/// the start; the next one is only made once a newer release is known, and gets
+/// [`HttpFetch::LOOKUP_FIRST`]. The zip download has no such limit.
 pub struct HttpFetch {
-    started: Instant,
+    answered: Cell<bool>,
     lookup: Duration,
     stall: Duration,
 }
@@ -32,9 +34,18 @@ impl HttpFetch {
 
     pub fn new(lookup: Duration) -> Self {
         HttpFetch {
-            started: Instant::now(),
+            answered: Cell::new(false),
             lookup,
             stall: Self::STALL,
+        }
+    }
+
+    /// How long the next lookup may take.
+    fn lookup_limit(&self) -> Duration {
+        if self.answered.get() {
+            Self::LOOKUP_FIRST
+        } else {
+            self.lookup
         }
     }
 }
@@ -47,15 +58,10 @@ impl Fetch for HttpFetch {
         if limit > LOOKUP_LIMIT {
             return download(url, limit, self.stall);
         }
-        // What is left of the budget, but never so little that a request cannot start.
-        let timeout = self
-            .lookup
-            .saturating_sub(self.started.elapsed())
-            .max(Duration::from_secs(1));
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
             .max_redirects(5)
-            .timeout_global(Some(timeout))
+            .timeout_global(Some(self.lookup_limit()))
             .user_agent(concat!("PhoeCordPortable/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -63,11 +69,14 @@ impl Fetch for HttpFetch {
             .get(url)
             .call()
             .map_err(|e| Failure::Network(format!("{url}: {}", describe(&e))))?;
-        resp.body_mut()
+        let body = resp
+            .body_mut()
             .with_config()
             .limit(limit)
             .read_to_vec()
-            .map_err(|e| Failure::Network(format!("{url}: {e}")))
+            .map_err(|e| Failure::Network(format!("{url}: {e}")))?;
+        self.answered.set(true);
+        Ok(body)
     }
 }
 
@@ -129,4 +138,19 @@ fn download(url: &str, limit: u64, stall: Duration) -> Result<Vec<u8>> {
     )
     .map_err(|e| Failure::Network(format!("{url}: {e}")))?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list of a newer release was given what was left of the 5 seconds (at worst 1 s), so on
+    /// a slow line the update never came.
+    #[test]
+    fn a_slow_first_answer_does_not_shorten_the_next_lookup() {
+        let f = HttpFetch::new(HttpFetch::LOOKUP_UPDATE);
+        assert_eq!(f.lookup_limit(), HttpFetch::LOOKUP_UPDATE);
+        f.answered.set(true);
+        assert_eq!(f.lookup_limit(), HttpFetch::LOOKUP_FIRST);
+    }
 }
