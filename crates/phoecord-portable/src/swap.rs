@@ -57,6 +57,9 @@ fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The folder is taken by this launcher ([`Folders::lock`]).
+pub struct Lock(#[allow(dead_code)] Option<std::fs::File>);
+
 /// The folders of one portable install.
 #[derive(Clone, Debug)]
 pub struct Folders {
@@ -127,6 +130,30 @@ impl Folders {
                 .map_err(|e| disk("write portable.txt", e))?;
         }
         Ok(())
+    }
+
+    /// Takes this folder for one launcher at a time, waiting up to `wait` for another to finish.
+    /// `None`: another one is still at work. Held until the value is dropped (or the process ends).
+    pub fn lock(&self, wait: Duration) -> Option<Lock> {
+        let until = Instant::now() + wait;
+        loop {
+            let mut open = std::fs::OpenOptions::new();
+            open.create(true).truncate(false).write(true);
+            #[cfg(windows)]
+            std::os::windows::fs::OpenOptionsExt::share_mode(&mut open, 0);
+            match open.open(self.data().join("launcher.lock")) {
+                Ok(f) => return Some(Lock(Some(f))),
+                // ERROR_SHARING_VIOLATION
+                Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => {
+                    if Instant::now() >= until {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                // A folder that cannot be written: nothing to guard.
+                Err(_) => return Some(Lock(None)),
+            }
+        }
     }
 
     /// The installed version, from `app\version.txt`.

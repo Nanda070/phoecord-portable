@@ -7,6 +7,7 @@ use crate::ui::Kind;
 use crate::{Failure, Result, package, phoenix, release};
 use semver::Version;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// What a start needs from the outside; tests replace all of it.
 pub struct Deps<'a> {
@@ -65,6 +66,13 @@ pub fn settings_target(folders: &Folders) -> SettingsTarget {
 const NO_SETTINGS_YET: &str = "The settings window comes with a newer PhoeCord. This PhoeCord \
      does not have it yet; the launcher will fetch it on the next update. Try again later.";
 
+/// How long a start waits for another one in the same folder (an ordinary start is over by then).
+const LOCK_WAIT: Duration = Duration::from_secs(5);
+
+const ALREADY_AT_WORK: &str = "PhoeCord Portable is already starting from this folder. It may \
+     still be downloading, or a message of it is open. Wait for it to finish, or answer that \
+     message, then start again if needed.";
+
 /// The arguments PhoeCord is started with.
 pub const LAUNCH_ARGS: [&str; 3] = ["launch", "--channel", "phoenix"];
 
@@ -81,6 +89,12 @@ pub fn run_mode(mode: Mode, folders: &Folders, deps: &Deps) -> i32 {
             (deps.notify)(Kind::Error, &format!("Cannot use this folder.\n\n{e}"));
             return 1;
         }
+    };
+    // Two at once would unpack into and move the same folders.
+    let Some(_lock) = folders.lock(LOCK_WAIT) else {
+        log.line("another start is still at work in this folder; stopped");
+        (deps.notify)(Kind::Warning, ALREADY_AT_WORK);
+        return 1;
     };
     log.line(&format!(
         "start {} ({mode:?}) in {}",
@@ -638,6 +652,32 @@ mod tests {
         let (code, _) = r.go();
         assert_eq!(code, 0);
         assert_eq!(*r.installs.borrow(), ["exe-1.0.4"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_second_start_leaves_the_folder_to_the_first() {
+        let mut r = Rig::new("twice");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        // The first start is unpacking the update.
+        r.folders.ensure().unwrap();
+        let first = r.folders.lock(Duration::ZERO).unwrap();
+        std::fs::create_dir_all(r.folders.app_new()).unwrap();
+        let (code, asked) = r.go();
+        assert_eq!(code, 1);
+        assert!(asked.is_empty() && r.spawned.borrow().is_empty());
+        assert!(r.folders.app_new().exists(), "the first one's work stays");
+        assert!(r.said.borrow()[0].1.contains("already starting"));
+        // A first start that ends soon is waited for.
+        let ends = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(500));
+            drop(first);
+        });
+        let (code, _) = r.go();
+        ends.join().unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.4"]);
     }
 
     #[test]
