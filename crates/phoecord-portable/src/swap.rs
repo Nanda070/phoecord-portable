@@ -6,6 +6,7 @@
 
 use crate::{Failure, Result, disk};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 pub const MARKER: &str = "portable.txt";
 const MARKER_TEXT: &str = "PhoeCord Portable: this file turns PhoeCord's portable mode on.\r\n\
@@ -32,6 +33,28 @@ fn packaged_name(json: &[u8]) -> Option<String> {
     let name = &rest[..rest.find('"')?];
     (!name.is_empty() && !name.contains(['\\', '/', ':']) && !name.contains(".."))
         .then(|| name.to_string())
+}
+
+/// How long a move waits for a file inside the folder to be let go.
+const RENAME_WAIT: Duration = Duration::from_secs(10);
+
+/// Moves a folder. Windows refuses it ("Access is denied") while any file inside is open, and an
+/// antivirus opens programs right after they are written: such a refusal is tried again for a while.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let until = Instant::now() + RENAME_WAIT;
+    loop {
+        match std::fs::rename(from, to) {
+            // ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32))
+                    && Instant::now() < until =>
+            {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// The folders of one portable install.
@@ -123,7 +146,7 @@ impl Folders {
     pub fn tidy(&self) -> Vec<String> {
         let mut did = Vec::new();
         if !self.app().exists() && self.app_old().exists() {
-            match std::fs::rename(self.app_old(), self.app()) {
+            match rename(&self.app_old(), &self.app()) {
                 Ok(()) => did.push("restored app from app.old".to_string()),
                 Err(e) => did.push(format!("could not restore app from app.old: {e}")),
             }
@@ -151,10 +174,10 @@ impl Folders {
         }
         let had_app = app.exists();
         if had_app {
-            std::fs::rename(&app, &old).map_err(|e| disk("move app to app.old", e))?;
+            rename(&app, &old).map_err(|e| disk("move app to app.old", e))?;
         }
-        if let Err(e) = std::fs::rename(&new, &app) {
-            if had_app && let Err(back) = std::fs::rename(&old, &app) {
+        if let Err(e) = rename(&new, &app) {
+            if had_app && let Err(back) = rename(&old, &app) {
                 return Err(Failure::Disk(format!(
                     "move app.new to app: {e}; and putting the old app back failed: {back}"
                 )));
@@ -172,10 +195,10 @@ impl Folders {
         let failed = self.root.join("app.failed");
         let _ = std::fs::remove_dir_all(&failed);
         if app.exists() {
-            std::fs::rename(&app, &failed).map_err(|e| disk("move the failed app away", e))?;
+            rename(&app, &failed).map_err(|e| disk("move the failed app away", e))?;
         }
         if old.exists() {
-            std::fs::rename(&old, &app).map_err(|e| disk("restore app.old", e))?;
+            rename(&old, &app).map_err(|e| disk("restore app.old", e))?;
         }
         let _ = std::fs::remove_dir_all(&failed);
         Ok(())
@@ -273,6 +296,24 @@ mod tests {
         assert_eq!(marker(&f.app()), "new");
         assert_eq!(marker(&f.app_old()), "old");
         assert!(!f.app_new().exists());
+    }
+
+    /// An antivirus holds a program it scans; the folder around it cannot be moved until then.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_held_for_a_moment_does_not_fail_the_swap() {
+        let f = folders("held");
+        put(&f.app(), "old");
+        put(&f.app_new(), "new");
+        let held = std::fs::File::open(f.app_new().join("phoecord.exe")).unwrap();
+        assert!(std::fs::rename(f.app_new(), f.root().join("x")).is_err());
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            drop(held);
+        });
+        f.swap_in().unwrap();
+        scan.join().unwrap();
+        assert_eq!(marker(&f.app()), "new");
     }
 
     #[test]
