@@ -111,7 +111,9 @@ pub fn run_mode(mode: Mode, folders: &Folders, deps: &Deps) -> i32 {
     let have_app = folders.exe().is_file();
     log.line(&match &installed {
         Some(v) => format!("installed: {v}"),
-        None if have_app => "installed: an app without a readable version.txt".to_string(),
+        None if have_app => {
+            "installed: an app with a file missing or no readable version.txt".to_string()
+        }
         None => "installed: nothing".to_string(),
     });
 
@@ -426,6 +428,9 @@ mod tests {
         fn install(&self, version: &str, exe: &str) {
             std::fs::create_dir_all(self.folders.app()).unwrap();
             std::fs::write(self.folders.exe(), exe).unwrap();
+            let loader = self.folders.app().join("loader");
+            std::fs::create_dir_all(&loader).unwrap();
+            std::fs::write(loader.join("version.dll"), "dll").unwrap();
             std::fs::write(self.folders.version_file(), version).unwrap();
             self.have_phoenix();
         }
@@ -756,6 +761,18 @@ mod tests {
         assert_eq!(said.len(), 1);
         assert_eq!(said[0].0, Kind::Warning);
         assert!(said[0].1.contains("free space"), "{}", said[0].1);
+    }
+
+    #[test]
+    fn an_app_whose_loader_is_gone_is_downloaded_again() {
+        let mut r = Rig::new("noloader");
+        publish(&mut r.files, &r.key, "1.0.3", "exe-1.0.3");
+        r.install("1.0.3", "exe-1.0.3");
+        let dll = r.folders.app().join("loader").join("version.dll");
+        std::fs::remove_file(&dll).unwrap();
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert!(dll.is_file());
     }
 
     #[test]

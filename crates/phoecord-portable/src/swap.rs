@@ -156,11 +156,10 @@ impl Folders {
         }
     }
 
-    /// The installed version, from `app\version.txt`.
+    /// The installed version, from `app\version.txt`. `None` also when a file PhoeCord needs is
+    /// gone (an antivirus took the loader): that `app\` has to be downloaded again.
     pub fn installed(&self) -> Option<semver::Version> {
-        if !self.exe().is_file() {
-            return None;
-        }
+        crate::package::check_layout(&self.app()).ok()?;
         let text = std::fs::read_to_string(self.version_file()).ok()?;
         semver::Version::parse(text.trim()).ok()
     }
@@ -246,6 +245,8 @@ mod tests {
     fn put(dir: &Path, marker: &str) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("phoecord.exe"), marker).unwrap();
+        std::fs::create_dir_all(dir.join("loader")).unwrap();
+        std::fs::write(dir.join("loader").join("version.dll"), "dll").unwrap();
     }
 
     fn marker(dir: &Path) -> String {
