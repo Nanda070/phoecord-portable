@@ -16,6 +16,8 @@ pub struct Deps<'a> {
     pub key: &'a str,
     /// Starts `exe` as PhoeCord (`launch --channel phoenix`) with the portable root as its folder.
     pub spawn: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
+    /// Shows a small window with this text until the returned value is dropped.
+    pub busy: &'a dyn Fn(&str) -> Box<dyn std::any::Any>,
     /// Shows a message to the user.
     pub notify: &'a dyn Fn(Kind, &str),
     /// Asks an OK / Cancel question; `true` for OK.
@@ -126,12 +128,21 @@ pub fn run_mode(mode: Mode, folders: &Folders, deps: &Deps) -> i32 {
                 (deps.notify)(Kind::Error, &first_start_message(&e));
                 return 1;
             }
-            // Offline with an installed copy is normal. A refused release is not.
-            if matches!(e, Failure::Refused(_)) {
+            // Offline with an installed copy is normal. A refused release or a folder that cannot
+            // take the update is not: every start would download it again for nothing.
+            let hint = match e {
+                Failure::Network(_) => None,
+                Failure::Refused(_) => Some(""),
+                Failure::Disk(_) => Some(
+                    "Check that the disk has free space and the folder can be written to, and \
+                     close Discord completely (also in the tray).\n\n",
+                ),
+            };
+            if let Some(hint) = hint {
                 (deps.notify)(
                     Kind::Warning,
                     &format!(
-                        "The newest PhoeCord release was not installed:\n\n{e}\n\n\
+                        "The newest PhoeCord release was not installed:\n\n{e}\n\n{hint}\
                          The installed version is started instead."
                     ),
                 );
@@ -290,6 +301,8 @@ fn update(
         return Ok(None);
     }
 
+    // Minutes on a slow line, and nothing else is on the screen yet.
+    let _window = (deps.busy)(&format!("Downloading PhoeCord {latest}..."));
     let base = format!("{}/{}", release::RELEASES, release::tag(&latest));
     let sums = deps
         .fetch
@@ -380,6 +393,7 @@ mod tests {
         installs: RefCell<Vec<String>>,
         settings_spawned: RefCell<Vec<PathBuf>>,
         asked_user: RefCell<Vec<String>>,
+        windows: RefCell<Vec<String>>,
     }
 
     impl Rig {
@@ -400,6 +414,7 @@ mod tests {
                 installs: RefCell::new(vec![]),
                 settings_spawned: RefCell::new(vec![]),
                 asked_user: RefCell::new(vec![]),
+                windows: RefCell::new(vec![]),
             }
         }
 
@@ -435,6 +450,10 @@ mod tests {
                 Ok(())
             };
             let notify = |k: Kind, t: &str| self.said.borrow_mut().push((k, t.to_string()));
+            let busy = |t: &str| -> Box<dyn std::any::Any> {
+                self.windows.borrow_mut().push(t.to_string());
+                Box::new(())
+            };
             let confirm = |t: &str| {
                 self.asked_user.borrow_mut().push(t.to_string());
                 *self.answer.borrow()
@@ -463,6 +482,7 @@ mod tests {
                 fetch: &fetch,
                 key: &key,
                 spawn: &spawn,
+                busy: &busy,
                 notify: &notify,
                 confirm: &confirm,
                 install_phoenix: &install,
@@ -709,6 +729,33 @@ mod tests {
         assert_eq!(code, 0);
         assert!(!r.folders.app_old().exists());
         assert_eq!(*r.spawned.borrow(), ["exe-1.0.4", "exe-1.0.4"]);
+    }
+
+    #[test]
+    fn a_download_shows_a_window_and_a_plain_start_does_not() {
+        let mut r = Rig::new("window");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        r.go();
+        assert_eq!(*r.windows.borrow(), ["Downloading PhoeCord 1.0.4..."]);
+        r.go();
+        assert_eq!(r.windows.borrow().len(), 1, "nothing to download");
+    }
+
+    #[test]
+    fn an_update_that_cannot_be_saved_is_said_and_the_installed_one_starts() {
+        let mut r = Rig::new("nodisk");
+        publish(&mut r.files, &r.key, "1.0.4", "exe-1.0.4");
+        r.install("1.0.3", "exe-1.0.3");
+        // Nothing can be made at this name.
+        std::fs::write(r.folders.app_new(), "").unwrap();
+        let (code, _) = r.go();
+        assert_eq!(code, 0);
+        assert_eq!(*r.spawned.borrow(), ["exe-1.0.3"]);
+        let said = r.said.borrow();
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].0, Kind::Warning);
+        assert!(said[0].1.contains("free space"), "{}", said[0].1);
     }
 
     #[test]

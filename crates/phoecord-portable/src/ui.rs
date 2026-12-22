@@ -11,7 +11,7 @@ pub const TITLE: &str = "PhoeCord Portable";
 #[cfg(windows)]
 pub fn message(kind: Kind, text: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_ICONWARNING, MB_OK, MessageBoxW,
+        MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MessageBoxW,
     };
     let (text, title) = (wide(text), wide(TITLE));
     let icon = match kind {
@@ -24,7 +24,7 @@ pub fn message(kind: Kind, text: &str) {
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_OK | icon,
+            MB_OK | MB_SETFOREGROUND | icon,
         );
     }
 }
@@ -38,7 +38,7 @@ pub fn message(_kind: Kind, text: &str) {
 #[cfg(windows)]
 pub fn confirm(text: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDOK, MB_ICONINFORMATION, MB_OKCANCEL, MessageBoxW,
+        IDOK, MB_ICONINFORMATION, MB_OKCANCEL, MB_SETFOREGROUND, MessageBoxW,
     };
     let (text, title) = (wide(text), wide(TITLE));
     // SAFETY: both buffers are NUL-terminated and live for the call; no owner window.
@@ -47,7 +47,7 @@ pub fn confirm(text: &str) -> bool {
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_OKCANCEL | MB_ICONINFORMATION,
+            MB_OKCANCEL | MB_SETFOREGROUND | MB_ICONINFORMATION,
         ) == IDOK
     }
 }

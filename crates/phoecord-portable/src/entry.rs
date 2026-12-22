@@ -84,6 +84,7 @@ pub fn start(mode: Mode) -> i32 {
         fetch: &fetch,
         key: release::UPDATE_KEY_2,
         spawn: &spawn,
+        busy: &|text| Box::new(ui::Progress::open(text)),
         notify: &ui::message,
         confirm: &ui::confirm,
         install_phoenix: &install_phoenix,
