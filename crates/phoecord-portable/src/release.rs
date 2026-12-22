@@ -169,6 +169,18 @@ mod tests {
         minisign_verify::PublicKey::decode(UPDATE_KEY_2).expect("update-key-2.pub is a key");
     }
 
+    /// PhoeCord 1.4.4 as published: its signature file has CRLF line ends.
+    #[test]
+    fn a_published_release_passes_with_the_compiled_key() {
+        let sums = include_bytes!("../tests/v1.4.4/SHA256SUMS");
+        let sig = include_bytes!("../tests/v1.4.4/SHA256SUMS.minisig");
+        assert!(sig.contains(&b'\r'));
+        let version = version_of_signature(sig).unwrap();
+        assert_eq!(version, v("1.4.4"));
+        verify_sums(UPDATE_KEY_2, sums, sig, &version).unwrap();
+        zip_entry(&parse_sums(std::str::from_utf8(sums).unwrap()), &version).unwrap();
+    }
+
     #[test]
     fn a_good_signature_with_the_right_comment_passes() {
         let key = TestKey::new(1);
