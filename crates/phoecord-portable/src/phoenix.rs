@@ -35,7 +35,7 @@ PhoeCord will download it from Discord into the phoenix folder next to this prog
 hundred MB, checked against Discord's own checksum) and then start it. Nothing is installed on \
 this PC outside this folder.\n\n\
 Client mods break Discord's Terms of Service and can get an account banned. By pressing OK you \
-accept PhoeCord's terms of use: https://github.com/Nanda070/phoecord/blob/main/TERMS.md";
+accept PhoeCord's terms of use: https://github.com/Nanda070/phoecord/blob/main/docs/TERMS.md";
 
 /// The percent in a progress line (`Discord Phoenix: downloading the newest stable build (30%)`).
 pub fn percent(line: &str) -> Option<u8> {
