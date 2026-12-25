@@ -8,7 +8,7 @@ Goal: a portable Discord Phoenix with PhoeCord built in, like [portapps/discord-
 
 | | |
 |:---|:---|
-| Repository | Separate repo (`Nanda070/phoecord-portable`), downloadable from the website (phoecord.dev/download) |
+| Repository | Separate repo (`phoecord/phoecord-portable`), downloadable from the website (phoecord.dev/download) |
 | Phoenix | Not shipped in the zip (Discord's binaries are not ours to redistribute); downloaded on first start by PhoeCord's own downloader |
 | Proxy certificate | Was: trusted only for a session that has to use the proxy. Changed 2026-12-13: trusted once per PC and kept (a prompt on every launch was worse), and one CA per PC shared with the installed PhoeCord (M3) |
 | PhoeCord updates | Automatic: the launcher checks every start and swaps `app\` (A) |

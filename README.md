@@ -12,7 +12,7 @@
   <a href="https://discord.gg/dV3pVd2aDY">Discord</a>
 </p>
 
-> **Status: released.** [PhoeCord Portable 0.1.3](https://github.com/Nanda070/phoecord-portable/releases/latest) (2026-12-25), running PhoeCord 1.0.8 or newer. Download it from [phoecord.dev/download](https://phoecord.dev/download) or the [releases](https://github.com/Nanda070/phoecord-portable/releases). What was done and what is open: [docs/PLAN.md](docs/PLAN.md).
+> **Status: released.** [PhoeCord Portable 0.1.3](https://github.com/phoecord/phoecord-portable/releases/latest) (2026-12-25), running PhoeCord 1.0.8 or newer. Download it from [phoecord.dev/download](https://phoecord.dev/download) or the [releases](https://github.com/phoecord/phoecord-portable/releases). What was done and what is open: [docs/PLAN.md](docs/PLAN.md).
 
 ## Getting started
 
